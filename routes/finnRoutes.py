@@ -1,6 +1,7 @@
 from dotenv import load_dotenv
 from flask import Blueprint, request
 import finnhub
+import requests
 import os
 
 load_dotenv()
@@ -16,8 +17,18 @@ def get_company():
         return e, 400
 
 
-# @finnRouter.route('/search-specific', methods=['POST'])
-# def get_company_specific():
-#     content = request.get_json()
-#     print(content.get('value'))
-#     return finnhub_client.stock_symbols(content.get('value'))
+@finnRouter.route('/world-currency', methods=['GET'])
+def get_currency():
+    requestUrl = 'https://economia.awesomeapi.com.br/last/USD-BRL,EUR-BRL,BTC-BRL,RUB-BRL,ARS-BRL,ZAR-BRL,HKD-BRL,JPY-BRL'
+    res = requests.get(requestUrl)
+
+    data = res.json()
+    return data, 200
+
+
+@finnRouter.route('/market-news', methods=['GET'])
+def get_news():
+    try:
+        return finnhub_client.general_news('general', min_id=0), 200
+    except Exception as e:
+        return e, 400

@@ -3,48 +3,63 @@ from flask import Blueprint, request, jsonify
 import requests
 import os
 from mock import user
+import json
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'resp.json') , 'r', encoding='utf-8') as mock:
+    res_mock = json.load(mock)
 
 load_dotenv()
 alphaRouter = Blueprint('alphaRouter', __name__)
+alpha_key = os.environ.get("apiAlphaKey")
+
+
 url = 'https://www.alphavantage.co'
 
 @alphaRouter.route('/search-specific', methods=['POST'])
 def get_company_specific():
     try:
-        content = request.get_json()
-        symbol = content.get('value')
-        requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={os.environ.get("apiAlphaKey")}'
-        res = requests.get(requestUrl)
+        # content = request.get_json()
+        # symbol = content.get('value')
+        # requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={alpha_key}'
+        # res = requests.get(requestUrl)
 
-        meta_data = res.json()["Meta Data"]
-        daily = res.json()["Time Series (Daily)"]
+        res = res_mock
+        daily = res["Time Series (Daily)"]
+        print(daily)
+        # meta_data = res.json()["Meta Data"]
+        # daily = res.json()["Time Series (Daily)"]
         first_value = list(daily)[0]
+        
 
-        response_data = {
-            "Meta Data": meta_data,
-            "Time Series (Daily)": daily[first_value]
-        }
-        print(response_data)
-        return jsonify(response_data), 200
+        # response_data = {
+        #     "Meta Data": meta_data,
+        #     "Time Series (Daily)": daily[first_value]
+        # }
+        
+        print(daily[first_value])
+        return jsonify(daily[first_value]), 200
     except Exception as e:
-        return e, 400
+        return str(e), 400
 
 @alphaRouter.route('/search-daily', methods=['POST'])
 def get_company_daily():
     try:
-        content = request.get_json()
-        symbol = content.get('value')
-        requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={os.environ.get("apiAlphaKey")}'
-        res = requests.get(requestUrl)
+        # content = request.get_json()
+        # print(content)
+        # symbol = content.get('value')
+        # requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={alpha_key}&outputsize=compact'
+        # res = requests.get(requestUrl)
 
-        # meta_data = res.json()["Meta Data"]
-        daily = res.json()["Time Series (Daily)"]
+        # data = res.json()
+        data = res_mock
 
-        response_data = daily
-        print(response_data)
-        return jsonify(response_data), 200
+        # print(data)   
+        return jsonify(data), 200
+        # return 'd', 200
+
     except Exception as e:
-        return e, 400
+        print(e)
+        return 'e', 400
     
 @alphaRouter.route('/search-add', methods=['POST'])
 def get_add_specific():
@@ -72,13 +87,31 @@ def get_rmv_specific():
     except Exception as e:
         return e, 400
     
-@alphaRouter.route('/get-user-symbols', methods=['GET'])
-def get_user_symbols():
-    try:
-        # content = request.get_json()
-        # symbol = content.get('user')
 
-        return jsonify(user_symbols), 200
+def get_performance(symbol):
+    try:
+        content = request.get_json()
+        symbol = content.get('value')
+        requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={alpha_key}'
+        # res = requests.get(requestUrl)
+
+        res = res_mock
+        daily = res["Time Series (Daily)"]
+
+        # print(res.json())
+        # meta_data = res.json()["Meta Data"]
+        # daily = res.json()["Time Series (Daily)"]
+        first_value = list(daily)[0]
+        
+
+        # response_data = {
+        #     "Meta Data": meta_data,
+        #     "Time Series (Daily)": daily[first_value]
+        # }
+        
+        print(daily[first_value]['4. close'])
+        return daily[first_value]['4. close']
     except Exception as e:
-        return e, 400
-    
+        msg = f"Falha ao buscar performance para o símbolo {symbol}. Erro: {str(e)}"
+        print (msg)
+        return -1
