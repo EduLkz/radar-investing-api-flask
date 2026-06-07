@@ -3,7 +3,7 @@ from flask_cors import CORS
 from routes.finnRoutes import finnRouter
 from routes.alphaRoute import alphaRouter
 from routes.databaseRoute import dbRouter, bcrypt
-from db import db
+from db import db, cache
 from dotenv import load_dotenv
 import os
 
@@ -24,12 +24,11 @@ app.config["SQLALCHEMY_DATABASE_URI"] = DB_URL
 
 db.init_app(app)
 bcrypt.init_app(app)
+cache.init_app(app)
 
-
-
-app.register_blueprint(finnRouter)
-app.register_blueprint(alphaRouter)
 app.register_blueprint(dbRouter)
+app.register_blueprint(alphaRouter)
+app.register_blueprint(finnRouter)
 
 @app.route("/")
 def hello_world():

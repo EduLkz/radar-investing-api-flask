@@ -4,9 +4,10 @@ from sqlalchemy import text
 from db import db
 from flask_bcrypt import Bcrypt
 from datetime import datetime, timedelta
+from collections import defaultdict
 import os
 import jwt
-from .alphaRoute import get_performance
+from .alphaRoute import get_performance, get_historical_data
 
 SECRET_KEY = os.environ.get("SECRET_KEY")
 
@@ -21,14 +22,19 @@ def login():
     password = content.get('password')
     result = db.session.execute(text('SELECT nome, tel, email, cpf, senha FROM usuario where email=:email;'), {"email": email})
     user = result.first();
-
-    check_password = bcrypt.check_password_hash(user._mdbRoutering['senha'] , str(password))
-    print(check_password)
+    check_password = bcrypt.check_password_hash(user[4] , str(password))
     if not check_password :
         return 'Senha errada', 401
 
-    user_dict = dict(user._mdbRoutering)
-    user_dict.pop("senha", None)
+    user_dict = {
+        "nome": user[0],
+        "email": user[2],
+        "phone": user[1],
+        "cpf": user[3],
+    }
+
+    print(user_dict)
+    
     token = jwt.encode( {"user": user_dict, "exp": datetime.utcnow() + timedelta(days=15) },
         SECRET_KEY,
         algorithm="HS256"
@@ -37,11 +43,18 @@ def login():
     return jsonify(token=token), 200
 
 
+@dbRouter.route("/validate-login", methods=['POST'])
+def validatelogin():
+    try:
+        auth_header = request.headers.get('Authorization')
+        token = auth_header.split()[1]
+        payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
 
+        user = payload['user']
 
-
-
-
+        return jsonify(user), 200
+    except Exception as e:
+        return 'token invalido', 500
 
 
 
@@ -458,7 +471,8 @@ def get_portfolio_performance():
         
         sql = text("SELECT * FROM public.fn_get_composicao_carteira(:email)")
         dados_banco = db.session.execute(sql, {'email': email}).fetchall()
-
+        print(dados_banco)
+        print(email)
         if not dados_banco:
             return jsonify({"error": "Carteira vazia ou usuário não encontrado"}), 404
 
@@ -466,7 +480,7 @@ def get_portfolio_performance():
         valor_mercado_atual = 0.0
 
         for linha in dados_banco:
-            preco_atual = get_performance(linha.simbolo) 
+            preco_atual = get_performance() 
             valor_mercado_atual += float(linha.qtd_total) * float(preco_atual)
         
         lucro = valor_mercado_atual - valor_investido
@@ -507,7 +521,7 @@ def get_stock_variation():
 
     for ativo in ativos:
         try:
-            preco_atual = float(get_performance(ativo.simbolo_acao))
+            preco_atual = float(get_performance())
             preco_medio = float(ativo.preco_medio_ponderado)
             
             variacao = ((preco_atual - preco_medio) / preco_medio) * 100
@@ -552,7 +566,7 @@ def get_total_profit():
     valor_mercado_atual = 0.0
     for item in ativos:
         
-        preco_atual = float(get_performance(item.simbolo_acao))
+        preco_atual = float(get_performance())
         valor_mercado_atual += float(item.quantidade) * float(preco_atual)
     
     lucro_total = valor_mercado_atual - valor_investido
@@ -588,6 +602,7 @@ def get_current_balance():
 def get_user_acoes():
     data = request.get_json()
     email = data.get('email')
+    print(data)
 
     if not email:
         return jsonify({"error": "Email é obrigatório"}), 400
@@ -632,6 +647,54 @@ def get_user_acoes():
 
     except Exception as e:
         return jsonify({"error": "Erro interno ao processar a requisição"}), 500
+
+
+
+@dbRouter.route('/api/stocks/chart', methods=['POST'])
+def get_portfolio_chart_data():
+    try:
+        data = request.get_json()
+        email = data.get('email')
+        
+        sql = text("SELECT * FROM public.fn_get_composicao_carteira(:email)")
+        dados_banco = db.session.execute(sql, {'email': email}).fetchall()
+
+        if not dados_banco:
+            return jsonify({"error": "Carteira vazia ou usuário não encontrado"}), 404
+
+        valor_investido = float(dados_banco[0].balanco_total)
+        
+        valores_por_data = defaultdict(float)
+        for linha in dados_banco:
+            simbolo = linha.simbolo
+            qtd = float(linha.qtd_total)
+            
+            historico_diario = get_historical_data(simbolo) 
+            
+            if historico_diario == -1:
+                continue 
+                
+            for data_str, valores in historico_diario.items():
+                preco_fechamento = float(valores['4. close'])
+                valores_por_data[data_str] += (preco_fechamento * qtd)
+
+        chart_data = []
+        
+        for data_str in sorted(valores_por_data.keys()):
+            valor_mercado_no_dia = valores_por_data[data_str]
+            lucro_no_dia = valor_mercado_no_dia - valor_investido
+            
+            chart_data.append({
+                "date": data_str,
+                "4. close": str(round(lucro_no_dia, 2))
+            })
+
+        return jsonify(chart_data[-30:]), 200
+    except Exception as e:
+        db.session.rollback()
+        print({"error": f"Falha na transação: {str(e)}"})
+        return jsonify({"error": "Erro interno ao gerar dados do gráfico"}), 500
+
 
 
 

@@ -4,6 +4,8 @@ import requests
 import os
 from mock import user
 import json
+from datetime import datetime
+from db import cache
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'resp.json') , 'r', encoding='utf-8') as mock:
     res_mock = json.load(mock)
@@ -88,7 +90,7 @@ def get_rmv_specific():
         return e, 400
     
 
-def get_performance(symbol):
+def get_performance():
     try:
         content = request.get_json()
         symbol = content.get('value')
@@ -114,4 +116,26 @@ def get_performance(symbol):
     except Exception as e:
         msg = f"Falha ao buscar performance para o símbolo {symbol}. Erro: {str(e)}"
         print (msg)
+        return -1
+    
+def get_historical_data(symbol):
+    try:
+        hoje = datetime.now().strftime('%Y-%m-%d')
+        cache_key = f"historico_{symbol}_{hoje}"
+        
+        dados_em_cache = cache.get(cache_key)
+
+        
+        # if dados_em_cache:
+        #     return dados_em_cache
+        
+        # requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={alpha_key}'
+        # res = requests.get(requestUrl).json()
+        
+        res = res_mock 
+
+        cache.set(cache_key, res["Time Series (Daily)"], timeout=86400)
+        return res["Time Series (Daily)"]
+    except Exception as e:
+        print(f"Falha ao buscar histórico para {symbol}: {e}")
         return -1
