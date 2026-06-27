@@ -33,8 +33,6 @@ def login():
         "cpf": user[3],
     }
 
-    print(user_dict)
-    
     token = jwt.encode( {"user": user_dict, "exp": datetime.utcnow() + timedelta(days=15) },
         SECRET_KEY,
         algorithm="HS256"
@@ -135,7 +133,12 @@ def login_usuario():
 @dbRouter.route('/api/carteira/acao/balanco', methods=['POST'])
 def calcular_balanco():
         
-    
+    auth_header = request.headers.get("Authorization")
+    if auth_header:
+        auth_validation = Validate_Token(auth_header)
+        if auth_validation[1] != 200:
+            return auth_validation[0], auth_validation[1]
+
     
     
 
@@ -204,7 +207,12 @@ def calcular_balanco():
 @dbRouter.route('/api/carteira/acao/vender', methods=['POST'])
 def vender_acao_fifo():
     
-    
+    auth_header = request.headers.get("Authorization")
+    if auth_header:
+        auth_validation = Validate_Token(auth_header)
+        if auth_validation[1] != 200:
+            return auth_validation[0], auth_validation[1]
+
     
     
     
@@ -253,7 +261,12 @@ def vender_acao_fifo():
 @dbRouter.route('/api/stocks/buy', methods=['POST'])
 def add_stock_purchase():
         
-    
+    auth_header = request.headers.get("Authorization")
+    if auth_header:
+        auth_validation = Validate_Token(auth_header)
+        if auth_validation[1] != 200:
+            return auth_validation[0], auth_validation[1]
+
     
     
 
@@ -301,7 +314,6 @@ def add_stock_purchase():
     except Exception as e:
         
         db.session.rollback()
-        print(f"Erro no banco de dados: {str(e)}")
         return jsonify({
             "status": "error",
             "error": "Falha interna ao processar a compra"
@@ -312,19 +324,24 @@ def add_stock_purchase():
 @dbRouter.route('/api/stocks/preview-sale', methods=['POST'])
 def get_sale_preview():
         
-    
-    
-    
+    auth_header = request.headers.get("Authorization")
+    if auth_header:
+        auth_validation = Validate_Token(auth_header)
+        if auth_validation[1] != 200:
+            return auth_validation[0], auth_validation[1]
 
 
     data = request.get_json()
-    
+    print(data)
     email = data.get('email')
     symbol = data.get('symbol')
     quantity = float(data.get('quantity'))
-    current_market_price = float(data.get('price', 0)) 
+    hist = get_historical_data(symbol)
+    recent_date = list(hist)[0]
+    current_market_price = float(hist[recent_date]["4. close"])
 
     if not all([email, symbol, quantity]):
+        print(0)
         return jsonify({"error": "Dados incompletos para a prévia"}), 400
 
     try:
@@ -340,6 +357,7 @@ def get_sale_preview():
         }).fetchall()
 
         if not lotes:
+            print(1)
             return jsonify({"error": "Ações insuficientes ou erro ao gerar prévia"}), 400
 
         custo_original_total = 0.0
@@ -372,6 +390,7 @@ def get_sale_preview():
 
     except Exception as e:
         db.session.rollback()
+        print({"error": str(e).split('\n')[0]})
         return jsonify({"error": str(e).split('\n')[0]}), 400
 
 
@@ -379,7 +398,12 @@ def get_sale_preview():
 @dbRouter.route('/api/stocks/make-sale', methods=['POST'])
 def confirm_stock_sale():
         
-    
+    auth_header = request.headers.get("Authorization")
+    if auth_header:
+        auth_validation = Validate_Token(auth_header)
+        if auth_validation[1] != 200:
+            return auth_validation[0], auth_validation[1]
+
     
     
 
@@ -461,26 +485,37 @@ def confirm_stock_sale():
 
 @dbRouter.route('/api/stocks/performance', methods=['POST'])
 def get_portfolio_performance():
+    auth_header = request.headers.get("Authorization")
+    if auth_header:
+        auth_validation = Validate_Token(auth_header)
+        if auth_validation[1] != 200:
+            return auth_validation[0], auth_validation[1]
+
+
     try:
-        
-        
-        
-        
+       
         data = request.get_json()
         email = data.get('email')
         
         sql = text("SELECT * FROM public.fn_get_composicao_carteira(:email)")
         dados_banco = db.session.execute(sql, {'email': email}).fetchall()
-        print(dados_banco)
-        print(email)
+        print(dados_banco[0].balanco_total)
+
         if not dados_banco:
-            return jsonify({"error": "Carteira vazia ou usuário não encontrado"}), 404
+            return jsonify({
+            "invested_value": 0,
+            "market_balue": 0,
+            "profit": 0,
+            "performance": f"{0}%"
+        }), 200
 
         valor_investido = float(dados_banco[0].balanco_total)
         valor_mercado_atual = 0.0
 
         for linha in dados_banco:
-            preco_atual = get_performance() 
+            preco_atual = get_performance(linha.simbolo) 
+            print(preco_atual)
+
             valor_mercado_atual += float(linha.qtd_total) * float(preco_atual)
         
         lucro = valor_mercado_atual - valor_investido
@@ -494,14 +529,18 @@ def get_portfolio_performance():
         }), 200
     except Exception as e:
         db.session.rollback()
-        print({"error": f"Falha na transação: {str(e).split('\n')[0]}"})
         return jsonify({"error": f"Falha na transação: {str(e).split('\n')[0]}"}), 500
 
 
 @dbRouter.route('/api/stocks/variation', methods=['POST'])
 def get_stock_variation():
     
-    
+    auth_header = request.headers.get("Authorization")
+    if auth_header:
+        auth_validation = Validate_Token(auth_header)
+        if auth_validation[1] != 200:
+            return auth_validation[0], auth_validation[1]
+
     
     
     
@@ -515,13 +554,23 @@ def get_stock_variation():
     ativos = db.session.execute(sql, {'email': email}).fetchall()
 
     if not ativos:
-        return jsonify({"error": "Nenhum ativo encontrado para este usuário"}), 404
+        return jsonify({
+        "status": "success",
+        "variation_details": [
+            {
+                "symbol": '',
+                "current_price": 0,
+                "medium_price": 0,
+                "percentual_variation": f"0%"
+            }
+        ]
+    }), 200
 
     detalhes_variacao = []
 
     for ativo in ativos:
         try:
-            preco_atual = float(get_performance())
+            preco_atual = float(get_performance(ativo.simbolo_acao))
             preco_medio = float(ativo.preco_medio_ponderado)
             
             variacao = ((preco_atual - preco_medio) / preco_medio) * 100
@@ -546,7 +595,12 @@ def get_stock_variation():
 def get_total_profit():
     
     
-    
+    auth_header = request.headers.get("Authorization")
+    if auth_header:
+        auth_validation = Validate_Token(auth_header)
+        if auth_validation[1] != 200:
+            return auth_validation[0], auth_validation[1]
+
     
     
 
@@ -566,7 +620,7 @@ def get_total_profit():
     valor_mercado_atual = 0.0
     for item in ativos:
         
-        preco_atual = float(get_performance())
+        preco_atual = float(get_performance(item.simbolo_acao))
         valor_mercado_atual += float(item.quantidade) * float(preco_atual)
     
     lucro_total = valor_mercado_atual - valor_investido
@@ -602,7 +656,6 @@ def get_current_balance():
 def get_user_acoes():
     data = request.get_json()
     email = data.get('email')
-    print(data)
 
     if not email:
         return jsonify({"error": "Email é obrigatório"}), 400
@@ -660,7 +713,7 @@ def get_portfolio_chart_data():
         dados_banco = db.session.execute(sql, {'email': email}).fetchall()
 
         if not dados_banco:
-            return jsonify({"error": "Carteira vazia ou usuário não encontrado"}), 404
+            return jsonify([]), 200
 
         valor_investido = float(dados_banco[0].balanco_total)
         
@@ -692,7 +745,6 @@ def get_portfolio_chart_data():
         return jsonify(chart_data[-30:]), 200
     except Exception as e:
         db.session.rollback()
-        print({"error": f"Falha na transação: {str(e)}"})
         return jsonify({"error": "Erro interno ao gerar dados do gráfico"}), 500
 
 
