@@ -5,40 +5,67 @@ from db import db
 from flask_bcrypt import Bcrypt
 from datetime import datetime, timedelta
 from collections import defaultdict
+import base64
 import os
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 import jwt
 from .alphaRoute import get_performance, get_historical_data
+import requests
 
 SECRET_KEY = os.environ.get("SECRET_KEY")
+CONFIRM_KEY = os.environ.get("CONFIRM_KEY")
+SALT_PWD = os.environ.get("SALT_PW")
+
+EMAIL_API_URL = 'http://localhost:8080'
 
 dbRouter = Blueprint('dbRouter', __name__)
 bcrypt = Bcrypt()
 
 @dbRouter.route("/login-user", methods=['POST'])
 def login():
-    content = request.get_json()
+    try:
+        content = request.get_json()
+        email = content.get('email')
+        password = content.get('password')
 
-    email = content.get('email')
-    password = content.get('password')
-    result = db.session.execute(text('SELECT nome, tel, email, cpf, senha FROM usuario where email=:email;'), {"email": email})
-    user = result.first();
-    check_password = bcrypt.check_password_hash(user[4] , str(password))
-    if not check_password :
-        return 'Senha errada', 401
+        print(content)
+        fernet = Fernet(password_crypt(SALT_PWD, email))
 
-    user_dict = {
-        "nome": user[0],
-        "email": user[2],
-        "phone": user[1],
-        "cpf": user[3],
-    }
+        result = db.session.execute(
+            text('SELECT status, mensagem, dados FROM public.fn_usuario_login(:email)'), 
+            {"email": email}
+        ).fetchone()
+        db.session.commit()
+        user = result.dados;
 
-    token = jwt.encode( {"user": user_dict, "exp": datetime.utcnow() + timedelta(days=15) },
-        SECRET_KEY,
-        algorithm="HS256"
-    )
+        try:
+            db_pass = fernet.decrypt(user['senha'].encode()).decode('utf-8')
+        except Exception as e2:
+            return 'O login falhou', 401
 
-    return jsonify(token=token), 200
+        try:
+            check_password = bcrypt.check_password_hash(db_pass , str(password))
+        except Exception as e2:
+            print(e2)
+
+        if not check_password :
+            return 'Senha errada', 401
+        user_dict = {
+            "nome": user['nome'],
+            "email": user['email'],
+            "phone": user['tel'],
+            "cpf": user['cpf'],
+            "confirmado": user['confirmado']
+        }
+        token = jwt.encode( {"user": user_dict, "exp": datetime.utcnow() + timedelta(days=15) },
+            SECRET_KEY,
+            algorithm="HS256"
+        )
+        return jsonify(token=token), 200
+    except Exception as e:
+        return e , 400
 
 
 @dbRouter.route("/validate-login", methods=['POST'])
@@ -55,208 +82,291 @@ def validatelogin():
         return 'token invalido', 500
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-        
-
-
-
-
-
-
-
-        
-
-
-
-
-
-
-
-
-
-
-
-@dbRouter.route('/api/usuario/login', methods=['POST'])
-def login_usuario():
-    auth_header = request.headers.get("Authorization")
-    if auth_header:
-        auth_validation = Validate_Token(auth_header)
-        if auth_validation[1] != 200:
-            return auth_validation[0], auth_validation[1]
-
-    data = request.json
-    email = data.get("email")
-    senha_plana = data.get("senha")
-
-    if not email or not senha_plana:
-        return jsonify({"mensagem": "E-mail e senha são obrigatórios."}), 400
-
+@dbRouter.route("/register-user", methods=['POST'])
+def registerUser():
     try:
-        query = text("""
-            SELECT id, nome, senha 
-            FROM public.usuario 
-            WHERE email = :email AND desativado = false
-        """)
-        
-        user = db.session.execute(query, {"email": email}).fetchone()
+        content = request.get_json()
 
+        nome = content.get('nome')
+        tel = content.get('tel')
+        email = content.get('email')
+        cpf = content.get('cpf')
+        senha = content.get('senha')
+
+        fernet = Fernet(password_crypt(SALT_PWD, email))
+        password = fernet.encrypt(bcrypt.generate_password_hash(senha))
+        password_str = password.decode()  
+
+        token = jwt.encode( {"email": email, "purpose": "email_activation", "exp": datetime.utcnow() + timedelta(minutes=15) },
+            CONFIRM_KEY,
+            algorithm="HS256"
+        )
+        print(token)
+        result = db.session.execute(text('SELECT status, mensagem ' \
+        'FROM public.fn_usuario_registrar(:nome, :tel, :email, :cpf, :senha, :token)'), {
+            "nome": nome,
+            "tel": tel,
+            "email": email,
+            "cpf": cpf,
+            "senha": password_str,
+            "token": token
+        }).fetchone()
+
+        db.session.commit()
         
-        if user and bcrypt.check_password_hash(user.senha, senha_plana):
-            
-            return jsonify({
-                "mensagem": "Login realizado com sucesso.", 
-                "dados": {
-                    "usuario_id": str(user.id),
-                    "nome": user.nome
-                }
-            }), 200
+        status, mensagem = result
+
+        if status == 1:
+            disparar_email_ativacao(email, nome, token)
+            return 'Usuário criado com sucesso', 201
         else:
-            
-            return jsonify({"mensagem": "Erro: E-mail ou senha incorretos."}), 401
-
+            return 'Erro ao criar usuário: ' + mensagem , 400
     except Exception as e:
-        return jsonify({"erro": "Erro interno do servidor ao realizar login."}), 500
+        return 'erro ao criar usuário' + str(e), 500
 
 
-
-@dbRouter.route('/api/carteira/acao/balanco', methods=['POST'])
-def calcular_balanco():
-        
-    auth_header = request.headers.get("Authorization")
-    if auth_header:
-        auth_validation = Validate_Token(auth_header)
-        if auth_validation[1] != 200:
-            return auth_validation[0], auth_validation[1]
-
-    
-    
-
-    data = request.json
-    carteira_id = data.get("carteira_id")
-    simbolo = data.get("simbolo").upper()
-    
-    
-    cotacao_atual = float(data.get("cotacao_atual")) 
-
+@dbRouter.route("/request-confirm-email", methods=['POST'])
+def requestConfirmEmail():
     try:
+        content = request.get_json()
+
+        email = content.get('email')
+        nome =  content.get('nome')
         
-        query = text("""
-            SELECT status, mensagem, dados 
-            FROM fn_carteira_listar_compras_simbolo(:carteira_id, :simbolo)
-        """)
-        
-        result = db.session.execute(query, {
-            "carteira_id": carteira_id,
-            "simbolo": simbolo
+        token = jwt.encode( {"email": email, "purpose": "email_activation", "exp": datetime.utcnow() + timedelta(minutes=15) },
+            CONFIRM_KEY,
+            algorithm="HS256"
+        )
+
+        result = db.session.execute(text('SELECT status, mensagem ' \
+        'FROM public.fn_update_token(:email, :token)'), {
+            "email": email,
+            "token": token
         }).fetchone()
 
-        if result.status == 0:
-            return jsonify({"mensagem": result.mensagem}), 404
-
-        compras = result.dados 
-        
-        
-        total_quantidade = 0
-        custo_total = 0
-        
-        
-        for lote in compras:
-            qtd = float(lote['quantidade'])
-            valor = float(lote['valor_compra'])
-            
-            total_quantidade += qtd
-            custo_total += (qtd * valor)
-            
-        
-        patrimonio_atual = total_quantidade * cotacao_atual
-        lucro_financeiro = patrimonio_atual - custo_total
-        
-        rentabilidade_percentual = 0
-        if custo_total > 0:
-            rentabilidade_percentual = (lucro_financeiro / custo_total) * 100
-
-        
-        resposta = {
-            "simbolo": simbolo,
-            "resumo": {
-                "quantidade_total": round(total_quantidade, 8),
-                "custo_total": round(custo_total, 2),
-                "patrimonio_atual": round(patrimonio_atual, 2),
-                "lucro_financeiro": round(lucro_financeiro, 2),
-                "rentabilidade_percentual": round(rentabilidade_percentual, 2)
-            },
-            "historico_lotes": compras 
-        }
-
-        return jsonify(resposta), 200
-
-    except Exception as e:
-        return jsonify({"erro": "Erro interno do servidor ao calcular balanço."}), 500
-
-@dbRouter.route('/api/carteira/acao/vender', methods=['POST'])
-def vender_acao_fifo():
-    
-    auth_header = request.headers.get("Authorization")
-    if auth_header:
-        auth_validation = Validate_Token(auth_header)
-        if auth_validation[1] != 200:
-            return auth_validation[0], auth_validation[1]
-
-    
-    
-    
-
-    data = request.json
-    carteira_id = data.get("carteira_id")
-    simbolo = data.get("simbolo")
-    quantidade_venda = data.get("quantidade_venda")
-
-    
-    if not all([carteira_id, simbolo, quantidade_venda]):
-        return jsonify({"mensagem": "Os campos carteira_id, simbolo e quantidade_venda são obrigatórios."}), 400
-
-    try:
-        
-        query = text("""
-            SELECT status, mensagem, dados 
-            FROM fn_carteira_vender_acao_fifo(:carteira_id, :simbolo, :quantidade_venda)
-        """)
-        
-        result = db.session.execute(query, {
-            "carteira_id": carteira_id,
-            "simbolo": simbolo.upper(), 
-            "quantidade_venda": float(quantidade_venda) 
-        }).fetchone()
-        
-        
         db.session.commit()
 
+        if(result.status == 0):
+            return 'Usuario não encontrado', 404
         
-        if result.status == 1:
-            return jsonify({
-                "mensagem": result.mensagem, 
-                "dados": result.dados
-            }), 200
+        print('ENVIO EMAIL')
+        status, msg = disparar_email_ativacao(email, nome, token)
+        print(status)
+        if status == False:
+            return 'Falha ao se conectar com serviço de email', 500
+
+        return 'token atualizado', 200
+    except Exception as e:
+        return 'erro ao criar usuário' + str(e), 500
+
+@dbRouter.route("/confirm-email", methods=['GET'])
+def confirmEmail():
+    try:
+        token = request.args.get('token')
+        try:
+            data = jwt.decode(token, CONFIRM_KEY, algorithms=['HS256'])
+            user_email = data['email']
+
+            if data.get('purpose') != 'email_activation':
+                return jsonify({'message': 'Token inválido para esta operação'}), 400
+
+            result = db.session.execute(text('SELECT status, mensagem ' \
+            'FROM public.fn_validar_usuario(:email, :token)'), {
+                "email": user_email,
+                "token": token
+            }).fetchone()
+
+            db.session.commit()
             
-        
-        return jsonify({"mensagem": result.mensagem}), 400
+            status, mensagem = result
+
+            if status == 0:
+                return '<h2>Erro ao confirmar email: ' + mensagem + '</h2>', 400
+            else:
+                return '<h2>Email confirmado com sucesso</h2>', 200
+
+        except jwt.ExpiredSignatureError:
+            return jsonify({'message': 'Link Expirado'}), 400
+        except jwt.InvalidTokenError:
+            return jsonify({'message': 'Link Invalido'}), 400
 
     except Exception as e:
+        return 'Erro na verificação do email', 500
+
+
+@dbRouter.route("/request-reset-password", methods=['POST'])
+def request_reset_password():
+    try:
+        content = request.get_json()
+        email = content.get('email')
+
+        if not email:
+            return jsonify({'message': 'O e-mail é obrigatório'}), 400
+
+        token = jwt.encode( 
+            {"email": email, "purpose": "password_reset", "exp": datetime.utcnow() + timedelta(minutes=15)},
+            CONFIRM_KEY,
+            algorithm="HS256"
+        )
+
+        result = db.session.execute(text('''
+            SELECT status, mensagem, nome 
+            FROM public.fn_update_token(:email, :token)
+        '''), {
+            "email": email,
+            "token": token
+        }).fetchone()
+
+        db.session.commit()
+
+        status, mensagem, nome_do_banco = result
+
+        if status == 0:
+            return jsonify({'message': 'Usuário não encontrado'}), 404
         
+        print(f'ENVIO EMAIL PARA: {nome_do_banco}')
+        
+        status_email, msg = disparar_email_recuperacao(email, nome_do_banco, token)
+        
+        if not status_email:
+            return jsonify({'message': 'Falha ao se conectar com serviço de email'}), 500
+
+        return jsonify({'message': 'Link de recuperação enviado com sucesso!'}), 200
+
+    except Exception as e:
         db.session.rollback()
+        print(f"Erro ao solicitar reset: {e}")
+        return jsonify({'message': 'Erro interno ao processar a solicitação'}), 500
+
+@dbRouter.route("/reset-password", methods=['POST'])
+def reset_password():
+    try:
+        data_request = request.json
+        token = data_request.get('token')
+        nova_senha = data_request.get('novaSenha')
+
+        data = jwt.decode(token, CONFIRM_KEY, algorithms=['HS256'])
         
-        return jsonify({"erro": "Erro interno do servidor ao processar a venda."}), 500
+        if data.get('purpose') != 'password_reset':
+            return jsonify({'message': 'Token inválido para esta operação'}), 400
+
+        email = data['email']
+
+        fernet = Fernet(password_crypt(SALT_PWD, email))
+        password = fernet.encrypt(bcrypt.generate_password_hash(nova_senha))
+        password_str = password.decode()  
+
+        result = db.session.execute(text('''
+            SELECT status, mensagem 
+            FROM public.fn_redefinir_senha(:email, :nova_senha, :token)
+        '''), {
+            "email": email,
+            "nova_senha": password_str,
+            "token": token
+        }).fetchone()
+
+        db.session.commit()
+        status, mensagem = result
+
+        if status == 0:
+            return jsonify({'message': mensagem}), 400
+        
+        return jsonify({'message': 'Senha redefinida com sucesso!'}), 200
+
+    except jwt.ExpiredSignatureError:
+        return jsonify({'message': 'O link de redefinição expirou.'}), 400
+    except jwt.InvalidTokenError:
+        return jsonify({'message': 'Link inválido.'}), 400
+
+
+@dbRouter.route('/reset-password-confirmed', methods=['POST'])
+def reset_password_confirmed():
+    auth_header = request.headers.get("Authorization")
+    if auth_header:
+        auth_validation = Validate_Token(auth_header)
+        if auth_validation[1] != 200:
+            return jsonify({'message': auth_validation[0]}), auth_validation[1]
+        
+    content = request.get_json()
+
+    email = content.get('email')
+    senha_antiga = content.get('senha') 
+    nova_senha = content.get('novaSenha')
+
+    if not email or not senha_antiga or not nova_senha:
+        return jsonify({'message': 'Campos obrigatórios ausentes'}), 400
+
+    try:
+        result = db.session.execute(
+            text('SELECT status, mensagem, dados FROM public.fn_usuario_login(:email)'), 
+            {"email": email}
+        ).fetchone()
+        
+        status, mensagem, user = result
+
+        if status == 0 or not user:
+            return jsonify({'message': 'Usuário não encontrado'}), 404
+
+        fernet = Fernet(password_crypt(SALT_PWD, email))
+        try:
+            db_pass = fernet.decrypt(user['senha'].encode()).decode('utf-8')
+        except Exception as e2:
+            print(f"Erro no Fernet: {e2}")
+            return jsonify({'message': 'Ocorreu um erro ao validar a segurança'}), 401
+
+        check_password = False
+        try:
+            check_password = bcrypt.check_password_hash(db_pass, str(senha_antiga))
+        except Exception as e2:
+            print(f"Erro no Bcrypt: {e2}")
+
+        if not check_password:
+            return jsonify({'message': 'A senha atual está errada'}), 401
+
+        nova_password_encrypted = fernet.encrypt(bcrypt.generate_password_hash(nova_senha))
+        password_str = nova_password_encrypted.decode()  
+
+        result2 = db.session.execute(text('''
+            SELECT status, mensagem 
+            FROM public.fn_redefinir_senha(:email, :nova_senha)
+        '''), {
+            "email": email,
+            "nova_senha": password_str,
+        }).fetchone()
+        
+        db.session.commit()
+        
+        status2, mensagem2 = result2
+        if status2 == 0:
+            return jsonify({'message': mensagem2}), 400
+            
+        return jsonify({'message': 'Senha atualizada com sucesso!'}), 200
+
+    except Exception as e:
+        db.session.rollback()
+        print(f"Erro ao alterar senha pelo perfil: {e}")
+        return jsonify({'message': 'Erro interno ao processar a solicitação'}), 500
+
+
+
+
+        
+
+
+
+
+
+
+
+        
+
+
+
+
+
+
+
+
 
 @dbRouter.route('/api/stocks/buy', methods=['POST'])
 def add_stock_purchase():
@@ -499,7 +609,7 @@ def get_portfolio_performance():
         
         sql = text("SELECT * FROM public.fn_get_composicao_carteira(:email)")
         dados_banco = db.session.execute(sql, {'email': email}).fetchall()
-        print(dados_banco[0].balanco_total)
+        print(dados_banco)
 
         if not dados_banco:
             return jsonify({
@@ -645,7 +755,9 @@ def get_current_balance():
     res = db.session.execute(sql, {'email': email}).scalar()
 
     if res is None:
-        return jsonify({"error": "Carteira não encontrada para este usuário"}), 404
+        return jsonify({
+            "balance": float(0)
+        }), 200
 
     return jsonify({
         "balance": float(res)
@@ -767,3 +879,53 @@ def Validate_Token(auth_header):
         return "Faça login novamente.", 401
     except jwt.InvalidTokenError:
         return "Acesso inválido!", 403
+    
+def password_crypt(password, salt):
+    salt_bytes = salt if isinstance(salt, bytes) else salt.encode('utf-8')
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt_bytes,
+        iterations=1024
+    )
+    print(1)
+    return base64.urlsafe_b64encode(kdf.derive(password.encode()))
+
+
+def disparar_email_ativacao(email, nome, token):
+    url = EMAIL_API_URL+"/v1/enviar-ativacao"
+    payload = {
+        "email": email,
+        "name": nome,
+        "token": token
+    }
+    
+    try:
+        response = requests.post(url, json=payload, timeout=5)
+        
+        response.raise_for_status()
+        
+        return True, "E-mail enfileirado com sucesso."
+    
+    except requests.exceptions.RequestException as e:
+        print(f"Erro ao conectar com o microsserviço de e-mail: {e}")
+        return False, str(e)
+    
+def disparar_email_recuperacao(email, nome, token):
+    url = EMAIL_API_URL + "/v1/enviar-recuperacao" 
+    
+    payload = {
+        "email": email,
+        "name": nome,
+        "token": token
+    }
+    
+    try:
+        response = requests.post(url, json=payload, timeout=5)
+        response.raise_for_status()
+        
+        return True, "E-mail de redefinição enfileirado com sucesso."
+    
+    except requests.exceptions.RequestException as e:
+        print(f"Erro ao conectar com o microsserviço de e-mail (recuperação): {e}")
+        return False, str(e)
