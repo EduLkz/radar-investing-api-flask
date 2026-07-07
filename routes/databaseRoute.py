@@ -1,7 +1,7 @@
 from dotenv import load_dotenv
 from flask import Blueprint, request, jsonify
 from sqlalchemy import text
-from db import db
+from db import db, limiter, token_required
 from flask_bcrypt import Bcrypt
 from datetime import datetime, timedelta
 from collections import defaultdict
@@ -17,13 +17,13 @@ import requests
 SECRET_KEY = os.environ.get("SECRET_KEY")
 CONFIRM_KEY = os.environ.get("CONFIRM_KEY")
 SALT_PWD = os.environ.get("SALT_PW")
-
-EMAIL_API_URL = 'http://localhost:8080'
+EMAIL_API_URL = os.environ.get("EMAIL_API_URL")
 
 dbRouter = Blueprint('dbRouter', __name__)
 bcrypt = Bcrypt()
 
 @dbRouter.route("/login-user", methods=['POST'])
+@limiter.limit("5 per minute")
 def login():
     try:
         content = request.get_json()
@@ -69,6 +69,7 @@ def login():
 
 
 @dbRouter.route("/validate-login", methods=['POST'])
+@limiter.limit("5 per minute")
 def validatelogin():
     try:
         auth_header = request.headers.get('Authorization')
@@ -83,6 +84,7 @@ def validatelogin():
 
 
 @dbRouter.route("/register-user", methods=['POST'])
+@limiter.limit("5 per minute")
 def registerUser():
     try:
         content = request.get_json()
@@ -126,6 +128,7 @@ def registerUser():
 
 
 @dbRouter.route("/request-confirm-email", methods=['POST'])
+@limiter.limit("6 per minute")
 def requestConfirmEmail():
     try:
         content = request.get_json()
@@ -160,6 +163,7 @@ def requestConfirmEmail():
         return 'erro ao criar usuário' + str(e), 500
 
 @dbRouter.route("/confirm-email", methods=['GET'])
+@limiter.limit("5 per minute")
 def confirmEmail():
     try:
         token = request.args.get('token')
@@ -195,6 +199,7 @@ def confirmEmail():
 
 
 @dbRouter.route("/request-reset-password", methods=['POST'])
+@limiter.limit("5 per minute")
 def request_reset_password():
     try:
         content = request.get_json()
@@ -239,6 +244,7 @@ def request_reset_password():
         return jsonify({'message': 'Erro interno ao processar a solicitação'}), 500
 
 @dbRouter.route("/reset-password", methods=['POST'])
+@limiter.limit("5 per minute")
 def reset_password():
     try:
         data_request = request.json
@@ -280,13 +286,9 @@ def reset_password():
 
 
 @dbRouter.route('/reset-password-confirmed', methods=['POST'])
-def reset_password_confirmed():
-    auth_header = request.headers.get("Authorization")
-    if auth_header:
-        auth_validation = Validate_Token(auth_header)
-        if auth_validation[1] != 200:
-            return jsonify({'message': auth_validation[0]}), auth_validation[1]
-        
+@limiter.limit("5 per minute")
+@token_required
+def reset_password_confirmed(current_user_id):  
     content = request.get_json()
 
     email = content.get('email')
@@ -369,17 +371,8 @@ def reset_password_confirmed():
 
 
 @dbRouter.route('/api/stocks/buy', methods=['POST'])
-def add_stock_purchase():
-        
-    auth_header = request.headers.get("Authorization")
-    if auth_header:
-        auth_validation = Validate_Token(auth_header)
-        if auth_validation[1] != 200:
-            return auth_validation[0], auth_validation[1]
-
-    
-    
-
+@token_required
+def add_stock_purchase(current_user_id):
     data = request.get_json()
     
     symbol = data.get('symbol')
@@ -432,17 +425,9 @@ def add_stock_purchase():
 
 
 @dbRouter.route('/api/stocks/preview-sale', methods=['POST'])
-def get_sale_preview():
-        
-    auth_header = request.headers.get("Authorization")
-    if auth_header:
-        auth_validation = Validate_Token(auth_header)
-        if auth_validation[1] != 200:
-            return auth_validation[0], auth_validation[1]
-
-
+@token_required
+def get_sale_preview(current_user_id):
     data = request.get_json()
-    print(data)
     email = data.get('email')
     symbol = data.get('symbol')
     quantity = float(data.get('quantity'))
@@ -506,17 +491,8 @@ def get_sale_preview():
 
 
 @dbRouter.route('/api/stocks/make-sale', methods=['POST'])
-def confirm_stock_sale():
-        
-    auth_header = request.headers.get("Authorization")
-    if auth_header:
-        auth_validation = Validate_Token(auth_header)
-        if auth_validation[1] != 200:
-            return auth_validation[0], auth_validation[1]
-
-    
-    
-
+@token_required
+def confirm_stock_sale(current_user_id):
     data = request.get_json()
     
     email = data.get('email')
@@ -594,21 +570,14 @@ def confirm_stock_sale():
 
 
 @dbRouter.route('/api/stocks/performance', methods=['POST'])
-def get_portfolio_performance():
-    auth_header = request.headers.get("Authorization")
-    if auth_header:
-        auth_validation = Validate_Token(auth_header)
-        if auth_validation[1] != 200:
-            return auth_validation[0], auth_validation[1]
-
-
+@token_required
+def get_portfolio_performance(current_user_id):
     try:
        
         data = request.get_json()
         email = data.get('email')
         
-        sql = text("SELECT * FROM public.fn_get_composicao_carteira(:email)")
-        dados_banco = db.session.execute(sql, {'email': email}).fetchall()
+        dados_banco = db.session.execute(text("SELECT * FROM public.fn_get_composicao_carteira(:email)"), {'email': email}).fetchall()
         print(dados_banco)
 
         if not dados_banco:
@@ -643,139 +612,131 @@ def get_portfolio_performance():
 
 
 @dbRouter.route('/api/stocks/variation', methods=['POST'])
-def get_stock_variation():
-    
-    auth_header = request.headers.get("Authorization")
-    if auth_header:
-        auth_validation = Validate_Token(auth_header)
-        if auth_validation[1] != 200:
-            return auth_validation[0], auth_validation[1]
-
-    
-    
-    
+@token_required
+def get_stock_variation(current_user_id):
     data = request.get_json()
     email = data.get('email')
 
     if not email:
         return jsonify({"error": "Email é obrigatório"}), 400
 
-    sql = text("SELECT * FROM public.fn_get_variacao_por_ativo(:email)")
-    ativos = db.session.execute(sql, {'email': email}).fetchall()
+    try:
+        ativos = db.session.execute(text("SELECT * FROM public.fn_get_variacao_por_ativo(:email)"), {'email': email}).fetchall()
 
-    if not ativos:
-        return jsonify({
-        "status": "success",
-        "variation_details": [
-            {
-                "symbol": '',
-                "current_price": 0,
-                "medium_price": 0,
-                "percentual_variation": f"0%"
-            }
-        ]
-    }), 200
+        if not ativos:
+            return jsonify({
+            "status": "success",
+            "variation_details": [
+                {
+                    "symbol": '',
+                    "current_price": 0,
+                    "medium_price": 0,
+                    "percentual_variation": f"0%"
+                }
+            ]
+        }), 200
 
-    detalhes_variacao = []
+        detalhes_variacao = []
 
-    for ativo in ativos:
-        try:
-            preco_atual = float(get_performance(ativo.simbolo_acao))
-            preco_medio = float(ativo.preco_medio_ponderado)
+        for ativo in ativos:
+            try:
+                preco_atual = float(get_performance(ativo.simbolo_acao))
+                preco_medio = float(ativo.preco_medio_ponderado)
+                
+                variacao = ((preco_atual - preco_medio) / preco_medio) * 100
+            except (ValueError, TypeError):
+                variacao = 0.0
             
-            variacao = ((preco_atual - preco_medio) / preco_medio) * 100
-        except (ValueError, TypeError):
-            variacao = 0.0
-        
-        detalhes_variacao.append({
-            "symbol": ativo.simbolo_acao,
-            "current_price": round(float(preco_atual), 2),
-            "medium_price": round(preco_medio, 2),
-            "percentual_variation": f"{round(variacao, 2)}%"
-        })
+            detalhes_variacao.append({
+                "symbol": ativo.simbolo_acao,
+                "current_price": round(float(preco_atual), 2),
+                "medium_price": round(preco_medio, 2),
+                "percentual_variation": f"{round(variacao, 2)}%"
+            })
 
-    return jsonify({
-        "status": "success",
-        "variation_details": detalhes_variacao
-    }), 200
+        return jsonify({
+            "status": "success",
+            "variation_details": detalhes_variacao
+        }), 200
+    except Exception as e:
+        return jsonify({"error": "Erro interno ao processar a requisição"}), 500
 
 
 
 @dbRouter.route('/api/stocks/total-profit', methods=['POST'])
-def get_total_profit():
-    
-    
-    auth_header = request.headers.get("Authorization")
-    if auth_header:
-        auth_validation = Validate_Token(auth_header)
-        if auth_validation[1] != 200:
-            return auth_validation[0], auth_validation[1]
-
-    
-    
-
+@token_required
+def get_total_profit(current_user_id):
     data = request.get_json()
     email = data.get('email')
 
     if not email:
         return jsonify({"error": "Email é obrigatório"}), 400
     
-    sql_balanco = text("SELECT public.fn_get_total_investido_carteira(:email)")
-    res = db.session.execute(sql_balanco, {'email': email}).scalar()
-    valor_investido = float(res or 0)
-    
-    sql_ativos = text("SELECT simbolo_acao, quantidade FROM public.acao_carteira ac JOIN public.carteira c ON ac.carteira_id = c.id JOIN public.usuario u ON u.id = c.usuario_id WHERE u.email = :email")
-    ativos = db.session.execute(sql_ativos, {'email': email}).fetchall()
-    
-    valor_mercado_atual = 0.0
-    for item in ativos:
+    try:
+        sql_balanco = text("SELECT public.fn_get_total_investido_carteira(:email)")
+        res = db.session.execute(sql_balanco, {'email': email}).scalar()
+        valor_investido = float(res or 0)
         
-        preco_atual = float(get_performance(item.simbolo_acao))
-        valor_mercado_atual += float(item.quantidade) * float(preco_atual)
-    
-    lucro_total = valor_mercado_atual - valor_investido
+        sql_ativos = text("SELECT simbolo_acao, quantidade FROM public.acao_carteira ac JOIN public.carteira c ON ac.carteira_id = c.id JOIN public.usuario u ON u.id = c.usuario_id WHERE u.email = :email")
+        ativos = db.session.execute(sql_ativos, {'email': email}).fetchall()
+        
+        valor_mercado_atual = 0.0
+        for item in ativos:
+            
+            preco_atual = float(get_performance(item.simbolo_acao))
+            valor_mercado_atual += float(item.quantidade) * float(preco_atual)
+        
+        lucro_total = valor_mercado_atual - valor_investido
 
-    return jsonify({
-        "profit": round(lucro_total, 2),
-        "investiment": round(valor_investido, 2),
-        "current_market_value": round(valor_mercado_atual, 2)
-    }), 200
+        return jsonify({
+            "profit": round(lucro_total, 2),
+            "investiment": round(valor_investido, 2),
+            "current_market_value": round(valor_mercado_atual, 2)
+        }), 200
+    except Exception as e:
+        return jsonify({"error": "Erro interno ao processar a requisição"}), 500
+    
 
 
 @dbRouter.route('/api/balance', methods=['POST'])
-def get_current_balance():
+@token_required
+def get_current_balance(current_user_id):
+    
     data = request.get_json()
     email = data.get('email')
 
     if not email:
         return jsonify({"error": "Email é obrigatório"}), 400
 
-    
-    sql = text("SELECT public.fn_get_balanco_atual(:email)")
-    res = db.session.execute(sql, {'email': email}).scalar()
+    try:
+        print(1)
+        res = db.session.execute(text("SELECT public.fn_get_balanco_atual(:email)"), {
+            "email": email
+        }).scalar()
+        print(res)
+        if res is None:
+            return jsonify({
+                "balance": float(0)
+            }), 200
 
-    if res is None:
         return jsonify({
-            "balance": float(0)
+            "balance": float(res)
         }), 200
-
-    return jsonify({
-        "balance": float(res)
-    }), 200
+    except Exception as e:
+        return jsonify({"error": "Erro interno ao processar a requisição"}), 500
 
 
 @dbRouter.route('/api/stocks', methods=['POST'])
-def get_user_acoes():
+@token_required
+def get_user_acoes(current_user_id):
     data = request.get_json()
     email = data.get('email')
 
     if not email:
         return jsonify({"error": "Email é obrigatório"}), 400
 
-    sql = text("SELECT * FROM public.fn_get_acoes(:email)")
-    
     try:
-        res = db.session.execute(sql, {'email': email}).mappings().all()
+        res = db.session.execute(text("SELECT * FROM public.fn_get_acoes(:email)"), {'email': email}).mappings().all()
         
         acoes_agrupadas = {}
         
@@ -816,7 +777,8 @@ def get_user_acoes():
 
 
 @dbRouter.route('/api/stocks/chart', methods=['POST'])
-def get_portfolio_chart_data():
+@token_required
+def get_portfolio_chart_data(current_user_id):
     try:
         data = request.get_json()
         email = data.get('email')
@@ -859,26 +821,6 @@ def get_portfolio_chart_data():
         db.session.rollback()
         return jsonify({"error": "Erro interno ao gerar dados do gráfico"}), 500
 
-
-
-
-
-def Validate_Token(auth_header):
-    if not auth_header:
-        return "Acesso negado", 403
-    
-    parts = auth_header.split()
-    if parts[0].lower() != 'bearer' or len(parts) != 2:
-        return "Cabeçalho de autorização malformado!", 401
-    token = parts[1]
-
-    try:
-        jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
-        return 'tudo ok', 200
-    except jwt.ExpiredSignatureError:
-        return "Faça login novamente.", 401
-    except jwt.InvalidTokenError:
-        return "Acesso inválido!", 403
     
 def password_crypt(password, salt):
     salt_bytes = salt if isinstance(salt, bytes) else salt.encode('utf-8')

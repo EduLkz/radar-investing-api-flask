@@ -20,16 +20,17 @@ url = 'https://www.alphavantage.co'
 @alphaRouter.route('/search-specific', methods=['POST'])
 def get_company_specific():
     try:
-        # content = request.get_json()
-        # symbol = content.get('value')
-        # requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={alpha_key}'
-        # res = requests.get(requestUrl)
+        content = request.get_json()
+        symbol = content.get('value')
+        requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={alpha_key}'
+        res = requests.get(requestUrl).json()
 
-        res = res_mock
-        daily = res["Time Series (Daily)"]
-        print(daily)
+        # res = res_mock
+        # daily = res["Time Series (Daily)"]
+        # print(daily)
+
         # meta_data = res.json()["Meta Data"]
-        # daily = res.json()["Time Series (Daily)"]
+        daily = res["Time Series (Daily)"]
         first_value = list(daily)[0]
         
 
@@ -46,50 +47,24 @@ def get_company_specific():
 @alphaRouter.route('/search-daily', methods=['POST'])
 def get_company_daily():
     try:
-        # content = request.get_json()
+        content = request.get_json()
         # print(content)
-        # symbol = content.get('value')
-        # requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={alpha_key}&outputsize=compact'
-        # res = requests.get(requestUrl)
+        symbol = content.get('value')
+        cached_key = cache_key(symbol)
 
-        # data = res.json()
-        data = res_mock
+        cached_data = cache.get(cached_key)
+        if cached_data:
+            res = cached_data
+        else:
+            requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={alpha_key}&outputsize=compact'
+            res = requests.get(requestUrl).json()
 
-        # print(data)   
-        return jsonify(data), 200
-        # return 'd', 200
-
+        cache.set(cached_key, res, timeout=86400)
+        return jsonify(res), 200
     except Exception as e:
         print(e)
         return 'e', 400
     
-# @alphaRouter.route('/search-add', methods=['POST'])
-# def get_add_specific():
-#     try:
-#         content = request.get_json()
-#         symbol = content.get('value')
-
-#         if(symbol not in user.stocks):
-#             user.stocks.append(symbol)
-
-#         return jsonify(user.stocks), 200
-#     except Exception as e:
-#         return e, 400
-    
-# @alphaRouter.route('/search-remove', methods=['POST'])
-# def get_rmv_specific():
-#     try:
-#         content = request.get_json()
-#         symbol = content.get('value')
-
-#         if(symbol in user.stocks):
-#             user.stocks.remove(symbol)
-            
-#         return jsonify(user.stocks), 200
-#     except Exception as e:
-#         return e, 400
-    
-
 def get_performance(symbol):
     try:
         cached_key = cache_key(symbol)
@@ -98,15 +73,15 @@ def get_performance(symbol):
         if cached_data:
             res = cached_data
         else:
-            # requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={alpha_key}'
-            # res = requests.get(requestUrl)
-            res = res_mock
+            requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={alpha_key}'
+            res = requests.get(requestUrl).json()
+            # res = res_mock
 
+        # daily = res["Time Series (Daily)"]
+
+        # print(res)
+        # meta_data = res["Meta Data"]
         daily = res["Time Series (Daily)"]
-
-        # print(res.json())
-        # meta_data = res.json()["Meta Data"]
-        # daily = res.json()["Time Series (Daily)"]
         first_value = list(daily)[0]
 
         # response_data = {
@@ -117,7 +92,7 @@ def get_performance(symbol):
         close_value = daily[first_value]['4. close']
 
         
-        cache.set(cached_key, res_mock, timeout=86400)
+        cache.set(cached_key, res, timeout=86400)
         return close_value
     except Exception as e:
         msg = f"Falha ao buscar performance para o símbolo {symbol}. Erro: {str(e)}"
@@ -133,10 +108,10 @@ def get_historical_data(symbol):
             print('cached hist')
             return cached_data["Time Series (Daily)"]
         
-        # requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={alpha_key}'
-        # res = requests.get(requestUrl).json()
+        requestUrl = f'{url}/query?function=TIME_SERIES_DAILY&symbol={symbol}&apikey={alpha_key}'
+        res = requests.get(requestUrl).json()
         
-        res = res_mock 
+        # res = res_mock 
 
         cache.set(cached_key, res, timeout=86400)
         return res["Time Series (Daily)"]
